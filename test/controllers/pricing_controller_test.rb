@@ -39,11 +39,25 @@ class Api::V1::PricingControllerTest < ActionDispatch::IntegrationTest
         room: "SingletonRoom"
       }
 
-      assert_response :bad_request
+      assert_response :bad_gateway
       assert_equal "application/json", @response.media_type
 
       json_response = JSON.parse(@response.body)
       assert_includes json_response["error"], "unavailable"
+    end
+  end
+
+  test "should return 504 when the rate API times out" do
+    RateApiClient.stub(:get_rates, ->(*) { raise RateApiClient::TimeoutError, "timed out" }) do
+      get api_v1_pricing_url, params: {
+        period: "Summer",
+        hotel: "FloatingPointResort",
+        room: "SingletonRoom"
+      }
+
+      assert_response :gateway_timeout
+      json_response = JSON.parse(@response.body)
+      assert_includes json_response["error"], "timed out"
     end
   end
 
