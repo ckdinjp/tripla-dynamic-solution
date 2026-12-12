@@ -1,0 +1,114 @@
+require "test_helper"
+
+class Api::V1::PricingServiceTest < ActiveSupport::TestCase
+  class FakeClient
+    attr_reader :calls, :last_attributes
+
+    def initialize(response = nil, &block)
+      @response = response
+      @block = block
+      @calls = 0
+    end
+
+    def get_rates(attributes:)
+      @calls += 1
+      @last_attributes = attributes
+      @block ? @block.call(attributes) : @response
+    end
+  end
+
+  ATTRIBUTES = { period: "Summer", hotel: "FloatingPointResort", room: "SingletonRoom" }.freeze
+  RATES_BODY = {
+    "rates" => [
+      ATTRIBUTES.transform_keys(&:to_s).merge("rate" => "15000"),
+      { "period" => "Winter", "hotel" => "GitawayHotel", "room" => "RestfulKing", "rate" => "46000" }
+    ]
+  }.to_json.freeze
+
+  def build_service(client, cache: Api::V1::RateCache.new)
+    Api::V1::PricingService.new(**ATTRIBUTES, cache: cache, client: client)
+  end
+
+  test "a successful run returns the rate for the requested triple" do
+    service = build_service(FakeClient.new(OpenStruct.new(success?: true, body: RATES_BODY)))
+    service.run
+
+    assert service.valid?
+    assert_equal "15000", service.result
+    assert_equal :ok, service.error_status
+  end
+
+  test "a second read is served from the cache without another upstream call" do
+    client = FakeClient.new(OpenStruct.new(success?: true, body: RATES_BODY))
+    cache = Api::V1::RateCache.new
+
+    build_service(client, cache: cache).run
+    build_service(client, cache: cache).run
+
+    assert_equal 1, client.calls
+  end
+
+  test "one batched refresh asks for every supported combination" do
+    client = FakeClient.new(OpenStruct.new(success?: true, body: RATES_BODY))
+    service = build_service(client)
+    service.run
+
+    assert_equal 1, client.calls
+    assert_equal 36, client.last_attributes.length
+  end
+
+  test "an upstream failure returns 502 with a descriptive message and caches nothing" do
+    cache = Api::V1::RateCache.new
+    service = build_service(FakeClient.new(OpenStruct.new(success?: false, body: "boom")), cache: cache)
+    service.run
+
+    refute service.valid?
+    assert_equal :bad_gateway, service.error_status
+    assert_includes service.errors.join, "unavailable"
+    assert_nil cache.read(Api::V1::RateCache::Key.new(**ATTRIBUTES))
+  end
+
+  test "a timeout returns 504" do
+    client = FakeClient.new { raise RateApiClient::TimeoutError, "timed out" }
+    service = build_service(client)
+    service.run
+
+    assert_equal :gateway_timeout, service.error_status
+    assert_includes service.errors.join, "timed out"
+  end
+
+  test "a response without the requested triple is an error, not a null rate" do
+    body = { "rates" => [{ "period" => "Winter", "hotel" => "GitawayHotel", "room" => "RestfulKing", "rate" => "46000" }] }.to_json
+    service = build_service(FakeClient.new(OpenStruct.new(success?: true, body: body)))
+    service.run
+
+    refute service.valid?
+    assert_nil service.result
+    assert_equal :bad_gateway, service.error_status
+    assert_includes service.errors.join, "No rate available"
+  end
+
+  test "malformed JSON is an error rather than an exception" do
+    service = build_service(FakeClient.new(OpenStruct.new(success?: true, body: "not json")))
+    service.run
+
+    refute service.valid?
+    assert_equal :bad_gateway, service.error_status
+  end
+
+  test "entries missing fields are dropped instead of cached" do
+    body = { "rates" => [{ "period" => "Summer", "rate" => "15000" }] }.to_json
+    service = build_service(FakeClient.new(OpenStruct.new(success?: true, body: body)))
+    service.run
+
+    refute service.valid?
+    assert_includes service.errors.join, "No rate available"
+  end
+
+  test "an already-parsed Hash body is accepted" do
+    service = build_service(FakeClient.new(OpenStruct.new(success?: true, body: JSON.parse(RATES_BODY))))
+    service.run
+
+    assert_equal "15000", service.result
+  end
+end

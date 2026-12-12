@@ -1,20 +1,90 @@
 module Api::V1
   class PricingService < BaseService
-    def initialize(period:, hotel:, room:)
+    CACHE = RateCache.new
+    ATTRIBUTES = PricingController::VALID_PERIODS.product(
+      PricingController::VALID_HOTELS,
+      PricingController::VALID_ROOMS
+    ).map { |period, hotel, room| { period:, hotel:, room: } }.freeze
+
+    def initialize(period:, hotel:, room:, cache: CACHE, client: RateApiClient)
       @period = period
       @hotel = hotel
       @room = room
+      @cache = cache
+      @client = client
+      @status = :ok
+      @cache_outcome = "hit"
+      @upstream = "not_called"
     end
 
     def run
-      # TODO: Start to implement here
-      rate = RateApiClient.get_rate(period: @period, hotel: @hotel, room: @room)
-      if rate.success?
-        parsed_rate = JSON.parse(rate.body)
-        @result = parsed_rate['rates'].detect { |r| r['period'] == @period && r['hotel'] == @hotel && r['room'] == @room }&.dig('rate')
-      else
-        errors << rate.body['error']
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      key = RateCache::Key.new(period: @period, hotel: @hotel, room: @room)
+      rate = @cache.read(key)
+
+      if rate.nil?
+        @cache_outcome = "refresh"
+        rate = refresh_and_read(key)
       end
+
+      if rate.nil?
+        fail_with(:bad_gateway, "No rate available for #{@period}, #{@hotel}, #{@room}.") if valid?
+      else
+        @result = rate
+      end
+    ensure
+      duration_ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000).round(1)
+      Rails.logger.info({
+        event: "pricing", period: @period, hotel: @hotel, room: @room,
+        cache: @cache_outcome, upstream: @upstream, status: @status, duration_ms: duration_ms
+      }.to_json)
+    end
+
+    def error_status
+      @status
+    end
+
+    private
+
+    def refresh_and_read(key)
+      @cache.refresh_if_stale { fetch_all_rates }
+      @cache.read(key)
+    rescue RateApiClient::TimeoutError
+      @upstream = "timeout"
+      fail_with(:gateway_timeout, "The pricing model timed out. Please try again.")
+      nil
+    rescue RateApiClient::Error, JSON::ParserError
+      @upstream = "error"
+      fail_with(:bad_gateway, "The pricing model is unavailable. Please try again later.")
+      nil
+    end
+
+    def fetch_all_rates
+      response = @client.get_rates(attributes: ATTRIBUTES)
+      @upstream = response.success? ? "ok" : "http_error"
+      raise RateApiClient::Error, "The pricing model rejected the request." unless response.success?
+
+      parse_rates(response.body)
+    end
+
+    def parse_rates(body)
+      data = body.is_a?(String) ? JSON.parse(body) : body
+      rates = data.is_a?(Hash) ? data["rates"] : nil
+      raise RateApiClient::Error, "The pricing model returned an unexpected payload." unless rates.is_a?(Array)
+
+      rates.each_with_object({}) do |entry, acc|
+        next unless entry.is_a?(Hash)
+
+        period, hotel, room, rate = entry.values_at("period", "hotel", "room", "rate")
+        next if [period, hotel, room, rate].any?(&:nil?)
+
+        acc[RateCache::Key.new(period:, hotel:, room:)] = rate
+      end
+    end
+
+    def fail_with(status, message)
+      @status = status
+      errors << message
     end
   end
 end
