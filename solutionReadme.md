@@ -84,6 +84,16 @@ with 500s or hangs does receive attempts, so retries after failures are the norm
 case, not an exceptional one. The cache and the single-flight refresh keep those
 attempts bounded.
 
+I also ran the whole application against a running container. I put both
+containers on a private network and exposed no ports. With the rate service
+stopped, the first request returned 502 and cached nothing. After I started the
+rate service, the next request made one batched call, cached all 36 rates, and
+returned 200. Later requests read from the cache and never reached the rate
+service. Invalid and missing parameters returned 400. The log line for each
+request showed the cache result and whether the upstream was called. The timeout
+path and the retry-after-500 path are covered by unit tests, because they cannot
+be triggered on demand.
+
 ## Why the design looks like this
 
 The rate service allows 1,000 requests per day. This service must answer at least
