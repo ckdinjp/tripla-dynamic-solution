@@ -15,8 +15,8 @@ class RateApiClient
   def self.get_rates(attributes:)
     post('/pricing', body: { attributes: attributes }.to_json)
   rescue Net::OpenTimeout, Net::ReadTimeout, Timeout::Error
-    raise TimeoutError, 'The pricing model did not respond in time.'
+    raise TimeoutError, 'The rate service did not respond in time.'
   rescue SocketError, Errno::ECONNREFUSED, Errno::EHOSTUNREACH
-    raise Error, 'The pricing model could not be reached.'
+    raise Error, 'The rate service could not be reached.'
   end
 end

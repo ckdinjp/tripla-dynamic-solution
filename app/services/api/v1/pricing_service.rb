@@ -51,18 +51,18 @@ module Api::V1
       @cache.read(key)
     rescue RateApiClient::TimeoutError
       @upstream = "timeout"
-      fail_with(:gateway_timeout, "The pricing model timed out. Please try again.")
+      fail_with(:gateway_timeout, "The rate service timed out. Please try again.")
       nil
     rescue RateApiClient::Error, JSON::ParserError
       @upstream = "error"
-      fail_with(:bad_gateway, "The pricing model is unavailable. Please try again later.")
+      fail_with(:bad_gateway, "The rate service is unavailable. Please try again later.")
       nil
     end
 
     def fetch_all_rates
       response = @client.get_rates(attributes: ATTRIBUTES)
       @upstream = response.success? ? "ok" : "http_error"
-      raise RateApiClient::Error, "The pricing model rejected the request." unless response.success?
+      raise RateApiClient::Error, "The rate service rejected the request." unless response.success?
 
       parse_rates(response.body)
     end
@@ -70,7 +70,7 @@ module Api::V1
     def parse_rates(body)
       data = body.is_a?(String) ? JSON.parse(body) : body
       rates = data.is_a?(Hash) ? data["rates"] : nil
-      raise RateApiClient::Error, "The pricing model returned an unexpected payload." unless rates.is_a?(Array)
+      raise RateApiClient::Error, "The rate service returned an unexpected payload." unless rates.is_a?(Array)
 
       rates.each_with_object({}) do |entry, acc|
         next unless entry.is_a?(Hash)
