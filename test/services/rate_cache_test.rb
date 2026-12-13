@@ -25,6 +25,27 @@ class Api::V1::RateCacheTest < ActiveSupport::TestCase
     assert_nil cache.read(KEY)
   end
 
+  test "a rate at exactly the TTL age is not fresh" do
+    cache = build_cache
+    cache.refresh_if_stale { { KEY => "15000" } }
+    @time += Api::V1::RateCache::TTL_SECONDS
+
+    assert_nil cache.read(KEY)
+  end
+
+  test "a refresh inside the TTL does not call the block again" do
+    cache = build_cache
+    calls = 0
+
+    first = cache.refresh_if_stale { calls += 1; { KEY => "15000" } }
+    second = cache.refresh_if_stale { calls += 1; { KEY => "20000" } }
+
+    assert_equal true, first
+    assert_equal false, second
+    assert_equal 1, calls
+    assert_equal "15000", cache.read(KEY)
+  end
+
   test "a failed refresh leaves nothing readable, so no stale rate is served" do
     cache = build_cache
     cache.refresh_if_stale { { KEY => "15000" } }

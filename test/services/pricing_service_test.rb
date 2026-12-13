@@ -38,6 +38,16 @@ class Api::V1::PricingServiceTest < ActiveSupport::TestCase
     assert_equal :ok, service.error_status
   end
 
+  test "a numeric rate is passed through unchanged" do
+    body = { "rates" => [{ "period" => "Summer", "hotel" => "FloatingPointResort", "room" => "SingletonRoom", "rate" => 78000 }] }.to_json
+    service = build_service(FakeClient.new(OpenStruct.new(success?: true, body: body)))
+    service.run
+
+    assert service.valid?
+    assert_equal 78000, service.result
+    assert_instance_of Integer, service.result
+  end
+
   test "a second read is served from the cache without another upstream call" do
     client = FakeClient.new(OpenStruct.new(success?: true, body: RATES_BODY))
     cache = Api::V1::RateCache.new
@@ -96,6 +106,15 @@ class Api::V1::PricingServiceTest < ActiveSupport::TestCase
     assert_equal :bad_gateway, service.error_status
   end
 
+  test "a JSON body that is not an object is an error" do
+    service = build_service(FakeClient.new(OpenStruct.new(success?: true, body: "[1, 2]")))
+    service.run
+
+    refute service.valid?
+    assert_equal :bad_gateway, service.error_status
+    assert_includes service.errors.join, "unavailable"
+  end
+
   test "entries missing fields are dropped instead of cached" do
     body = { "rates" => [{ "period" => "Summer", "rate" => "15000" }] }.to_json
     service = build_service(FakeClient.new(OpenStruct.new(success?: true, body: body)))
@@ -110,5 +129,25 @@ class Api::V1::PricingServiceTest < ActiveSupport::TestCase
     service.run
 
     assert_equal "15000", service.result
+  end
+
+  test "each request logs the cache result and upstream outcome" do
+    cache = Api::V1::RateCache.new
+    client = FakeClient.new(OpenStruct.new(success?: true, body: RATES_BODY))
+    logged = []
+
+    Rails.logger.stub(:info, ->(line) { logged << line }) do
+      build_service(client, cache: cache).run
+      build_service(client, cache: cache).run
+    end
+
+    lines = logged.map { |line| JSON.parse(line) }
+    assert_equal 2, lines.length
+    assert_equal "refresh", lines[0]["cache"]
+    assert_equal "ok", lines[0]["upstream"]
+    assert_equal "ok", lines[0]["status"]
+    assert_equal "hit", lines[1]["cache"]
+    assert_equal "not_called", lines[1]["upstream"]
+    assert_equal "ok", lines[1]["status"]
   end
 end
