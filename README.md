@@ -179,6 +179,38 @@ private Docker network. Neither container exposed a host port.
 
 The retry-after-500 path is covered by unit tests.
 
+## Simulated full-day test
+
+On 2026-12-14, I simulated one day of cache refresh windows with live traffic
+against a running rate service container. I used a scratch copy with a 2-second TTL instead of 300 seconds. This
+compressed about 310 refresh windows into 620 seconds. The rest of the application
+code was unchanged. The test sent 668 requests and rotated through all 36
+combinations.
+
+| Status | Count | Meaning |
+| --- | ---: | --- |
+| 200 | 594 | Rate returned |
+| 502 | 52 | Rate service error or invalid response |
+| 504 | 22 | Rate service timeout |
+
+The results showed the intended cache and failure behavior:
+
+- 403 responses were cache hits. All returned 200 without an upstream call.
+- The application made 266 refresh calls, exactly one per refresh. 192 succeeded
+  and 74 failed.
+- Each upstream hang returned 504 after the 5-second read timeout. Upstream
+  errors and invalid responses returned 502.
+- No partial or empty snapshot was cached or served. Every failed refresh left
+  the cache stale, so the next request retried the rate service.
+- All 669 request log lines matched the traffic driver.
+
+The test used 1.39 upstream calls per successful snapshot. At the real 300-second
+TTL, this projects to about 400 calls per day, below the 1,000-call limit.
+
+The 11.1% client error rate in this compressed test is not a forecast for the real
+TTL. Each refresh served about 1.5 requests in the test. At the real TTL and the
+required traffic volume, each refresh serves about 35 requests.
+
 ## Why the design looks like this
 
 The rate service allows 1,000 requests per day. This service must answer at least
