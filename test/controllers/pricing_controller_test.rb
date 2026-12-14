@@ -7,9 +7,7 @@ class Api::V1::PricingControllerTest < ActionDispatch::IntegrationTest
 
   test "should get pricing with all parameters" do
     mock_body = {
-      'rates' => [
-        { 'period' => 'Summer', 'hotel' => 'FloatingPointResort', 'room' => 'SingletonRoom', 'rate' => '15000' }
-      ]
+      'rates' => Api::V1::PricingService::ATTRIBUTES.map { |attributes| attributes.transform_keys(&:to_s).merge('rate' => '15000') }
     }.to_json
 
     mock_response = OpenStruct.new(success?: true, body: mock_body)

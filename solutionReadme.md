@@ -54,7 +54,7 @@ changes do not need a rebuild.
 | --- | --- | --- |
 | Rate available | 200 | `{"rate":78000}` |
 | Missing or invalid parameter | 400 | `{"error":"..."}` |
-| Rate service error, unreachable rate service, or a response without the requested room | 502 | `{"error":"..."}` |
+| Rate service error, unreachable rate service, or an incomplete response | 502 | `{"error":"..."}` |
 | Rate service timeout | 504 | `{"error":"..."}` |
 
 ## Observed behavior of the rate service
@@ -66,6 +66,8 @@ I ran the `tripladev/rate-api` container on 2026-12-13 and sent requests to it.
 - 3 of 30 requests failed immediately with 500 and the body
   `{"error": "An unexpected internal error occurred"}`.
 - 3 of the same 30 requests did not answer within 90 seconds.
+- In later batch probes, some 200 responses returned all rates as strings, some
+  returned null for every rate, and some had no `rates` array.
 - A bad token returns 401 with `{"error": "Unauthorized"}`. An invalid
   attribute returns 400 with a message naming the attribute.
 - Responses carry no quota headers.
@@ -88,8 +90,10 @@ private Docker network. Neither container exposed a host port.
   parameter returned 400.
 - The log line for each request recorded the cache result and whether the
   upstream was called.
+- During a two-minute watch with a 30-second TTL, a refresh hit a rate service
+  hang and returned 504. The next request retried immediately and returned 200.
 
-The timeout path and the retry-after-500 path are covered by unit tests.
+The retry-after-500 path is covered by unit tests.
 
 ## Why the design looks like this
 
@@ -139,7 +143,8 @@ flowchart TD
   again after the lock is acquired, so only one upstream call happens per window.
   The upstream timeouts bound the wait.
 - `app/services/api/v1/pricing_service.rb` validates the response before caching,
-  extracts the requested room, and maps failures to statuses.
+  rejects responses that do not cover all 36 combinations, extracts the requested
+  room, and maps failures to statuses.
 - Each request writes one JSON log line with the room, the cache result, the
   upstream outcome, the status, the duration, and the specific failure reason
   when a refresh fails. Logs never contain the token or the upstream body.
@@ -148,8 +153,8 @@ The failure rules are:
 
 - This service never returns a rate older than five minutes.
 - This service never caches a failure.
-- If the rate service omits the requested room, this service returns an error
-  instead of `{"rate": null}`.
+- A response that does not cover all 36 combinations is a failure. Nothing is
+  cached, and the next request retries the rate service.
 
 ## Alternatives I considered
 

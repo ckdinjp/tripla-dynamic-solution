@@ -28,11 +28,7 @@ module Api::V1
         rate = refresh_and_read(key)
       end
 
-      if rate.nil?
-        fail_with(:bad_gateway, "No rate available for #{@period}, #{@hotel}, #{@room}.") if valid?
-      else
-        @result = rate
-      end
+      @result = rate if rate
     ensure
       duration_ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000).round(1)
       Rails.logger.info({
@@ -68,7 +64,11 @@ module Api::V1
       raise RateApiClient::Error, "The rate service rejected the request." unless response.success?
 
       @upstream = "ok"
-      parse_rates(response.body)
+      rates = parse_rates(response.body)
+      expected = ATTRIBUTES.map { |attributes| RateCache::Key.new(**attributes) }
+      raise RateApiClient::Error, "The rate service returned an incomplete response." if (expected - rates.keys).any?
+
+      rates
     end
 
     def parse_rates(body)
