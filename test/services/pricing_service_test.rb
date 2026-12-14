@@ -8,11 +8,14 @@ class Api::V1::PricingServiceTest < ActiveSupport::TestCase
       @response = response
       @block = block
       @calls = 0
+      @lock = Mutex.new
     end
 
     def get_rates(attributes:)
-      @calls += 1
-      @last_attributes = attributes
+      @lock.synchronize do
+        @calls += 1
+        @last_attributes = attributes
+      end
       @block ? @block.call(attributes) : @response
     end
   end
@@ -56,6 +59,24 @@ class Api::V1::PricingServiceTest < ActiveSupport::TestCase
     build_service(client, cache: cache).run
 
     assert_equal 1, client.calls
+  end
+
+  test "concurrent runs trigger one upstream call and every caller gets a rate" do
+    client = FakeClient.new(OpenStruct.new(success?: true, body: RATES_BODY))
+    cache = Api::V1::RateCache.new
+
+    threads = 8.times.map do
+      Thread.new do
+        service = build_service(client, cache: cache)
+        service.run
+        service.result
+      end
+    end
+    threads.each(&:join)
+    rates = threads.map(&:value)
+
+    assert_equal 1, client.calls
+    assert_equal ["15000"] * 8, rates
   end
 
   test "one batched refresh asks for every supported combination" do
