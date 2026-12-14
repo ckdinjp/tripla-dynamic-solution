@@ -142,7 +142,7 @@ changes do not need a rebuild.
 
 ## Observed behavior of the rate service
 
-I ran the `tripladev/rate-api` container on 2026-12-13 and sent requests to it.
+I ran the `tripladev/rate-api` container and sent requests to it.
 
 - A valid request returns 200. Rates are JSON numbers, for example
   `"rate": 78000`.
@@ -181,8 +181,8 @@ The retry-after-500 path is covered by unit tests.
 
 ## Simulated full-day test
 
-On 2026-12-14, I simulated one day of cache refresh windows with live traffic
-against a running rate service container. I used a scratch copy with a 2-second TTL instead of 300 seconds. This
+I simulated one day of cache refresh windows with live traffic against a running
+rate service container. I used a scratch copy with a 2-second TTL instead of 300 seconds. This
 compressed about 310 refresh windows into 620 seconds. The rest of the application
 code was unchanged. The test sent 668 requests and rotated through all 36
 combinations.
