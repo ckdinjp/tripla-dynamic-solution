@@ -74,6 +74,7 @@ I ran the `tripladev/rate-api` container on 2026-12-13 and sent requests to it.
 - The documentation does not state whether failed requests count toward the
   1,000 per day limit. After 1,000 requests with a bad token, a valid request
   returned 200.
+- The documentation states that restarting the container resets the quota.
 
 ## End-to-end verification
 
@@ -181,6 +182,8 @@ The failure rules are:
   running container returns numbers, so no type conversion is done.
 - The key space has 36 combinations, so no eviction policy is needed.
 - This service never returns stale rates, even when the rate service is down.
+  That is the cost of the rule: while the rate service is failing, a request gets
+  502 or 504 instead of an old rate, and the next request retries.
 - An upstream failure now returns 502 or 504 instead of the 400 in the scaffold. A
   rate service outage is not a client error. I updated the scaffold test that
   expected 400.
