@@ -15,6 +15,7 @@ module Api::V1
       @status = :ok
       @cache_outcome = "hit"
       @upstream = "not_called"
+      @failure = nil
     end
 
     def run
@@ -36,7 +37,8 @@ module Api::V1
       duration_ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000).round(1)
       Rails.logger.info({
         event: "pricing", period: @period, hotel: @hotel, room: @room,
-        cache: @cache_outcome, upstream: @upstream, status: @status, duration_ms: duration_ms
+        cache: @cache_outcome, upstream: @upstream, status: @status,
+        failure: @failure, duration_ms: duration_ms
       }.to_json)
     end
 
@@ -49,21 +51,23 @@ module Api::V1
     def refresh_and_read(key)
       @cache.refresh_if_stale { fetch_all_rates }
       @cache.read(key)
-    rescue RateApiClient::TimeoutError
+    rescue RateApiClient::TimeoutError => e
       @upstream = "timeout"
+      @failure = e.message
       fail_with(:gateway_timeout, "The rate service timed out. Please try again.")
       nil
-    rescue RateApiClient::Error, JSON::ParserError
+    rescue RateApiClient::Error, JSON::ParserError => e
       @upstream = "error"
+      @failure = e.message
       fail_with(:bad_gateway, "The rate service is unavailable. Please try again later.")
       nil
     end
 
     def fetch_all_rates
       response = @client.get_rates(attributes: ATTRIBUTES)
-      @upstream = response.success? ? "ok" : "http_error"
       raise RateApiClient::Error, "The rate service rejected the request." unless response.success?
 
+      @upstream = "ok"
       parse_rates(response.body)
     end
 

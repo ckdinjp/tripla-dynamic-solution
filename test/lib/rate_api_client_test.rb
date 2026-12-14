@@ -36,7 +36,7 @@ class RateApiClientTest < ActiveSupport::TestCase
     end
   end
 
-  test "an unreachable model raises Error instead of a raw socket exception" do
+  test "an unreachable rate service raises Error instead of a raw socket exception" do
     RateApiClient.stub(:post, ->(*) { raise Errno::ECONNREFUSED }) do
       assert_raises(RateApiClient::Error) do
         RateApiClient.get_rates(attributes: [])

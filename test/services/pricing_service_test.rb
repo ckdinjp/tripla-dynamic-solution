@@ -134,20 +134,28 @@ class Api::V1::PricingServiceTest < ActiveSupport::TestCase
   test "each request logs the cache result and upstream outcome" do
     cache = Api::V1::RateCache.new
     client = FakeClient.new(OpenStruct.new(success?: true, body: RATES_BODY))
+    failing_client = FakeClient.new(OpenStruct.new(success?: true, body: "[1, 2]"))
     logged = []
 
     Rails.logger.stub(:info, ->(line) { logged << line }) do
       build_service(client, cache: cache).run
       build_service(client, cache: cache).run
+      build_service(failing_client, cache: Api::V1::RateCache.new).run
     end
 
     lines = logged.map { |line| JSON.parse(line) }
-    assert_equal 2, lines.length
+    assert_equal 3, lines.length
     assert_equal "refresh", lines[0]["cache"]
     assert_equal "ok", lines[0]["upstream"]
     assert_equal "ok", lines[0]["status"]
+    assert_nil lines[0]["failure"]
     assert_equal "hit", lines[1]["cache"]
     assert_equal "not_called", lines[1]["upstream"]
     assert_equal "ok", lines[1]["status"]
+    assert_nil lines[1]["failure"]
+    assert_equal "refresh", lines[2]["cache"]
+    assert_equal "error", lines[2]["upstream"]
+    assert_equal "bad_gateway", lines[2]["status"]
+    assert_equal "The rate service returned an unexpected payload.", lines[2]["failure"]
   end
 end

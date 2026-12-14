@@ -51,7 +51,7 @@ class Api::V1::RateCacheTest < ActiveSupport::TestCase
     cache.refresh_if_stale { { KEY => "15000" } }
     @time += Api::V1::RateCache::TTL_SECONDS + 1
 
-    assert_raises(RuntimeError) { cache.refresh_if_stale { raise "model down" } }
+    assert_raises(RuntimeError) { cache.refresh_if_stale { raise "rate service down" } }
     assert_nil cache.read(KEY)
   end
 
