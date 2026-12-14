@@ -144,8 +144,8 @@ flowchart TD
 - `app/services/api/v1/pricing_service.rb` validates the response before caching,
   extracts the requested room, and maps failures to statuses.
 - Each request writes one JSON log line with the room, the cache result, the
-  upstream outcome, the status, and the duration. Logs never contain the token or
-  the upstream body.
+  upstream outcome, the status, the duration, and the specific failure reason
+  when a refresh fails. Logs never contain the token or the upstream body.
 
 The failure rules are:
 
