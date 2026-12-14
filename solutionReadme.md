@@ -57,42 +57,39 @@ changes do not need a rebuild.
 | Rate service error, unreachable rate service, or a response without the requested room | 502 | `{"error":"..."}` |
 | Rate service timeout | 504 | `{"error":"..."}` |
 
-## What the rate service actually does
+## Observed behavior of the rate service
 
-I ran the `tripladev/rate-api` container and sent real requests to it. The
-documentation does not mention most of this.
+I ran the `tripladev/rate-api` container on 2026-12-13 and sent requests to it.
 
-- Rates come back as JSON numbers, for example `"rate": 78000`. The examples in
-  the documentation show strings. This service passes the value through unchanged.
-- Some requests fail immediately with 500 and
-  `{"error": "An unexpected internal error occurred"}`. In my sample of 30
-  requests, 3 failed this way.
-- Some requests hang. Three requests in that sample did not answer within 90
-  seconds. The read timeout in the client is what turns these into a 504 for the
-  caller.
-- A bad token returns 401 with `{"error": "Unauthorized"}`. An invalid attribute
-  returns 400 with a message naming the attribute.
-- No quota headers are returned, so the remaining daily quota is not observable.
-- The documentation does not say whether failed requests count toward the 1,000
-  per day limit. After 1,000 requests with a bad token, a valid request still
-  returned 200, so rejected requests did not consume the quota in that test.
-- Restarting the container resets the quota, which is useful in development.
+- A valid request returns 200. Rates are JSON numbers, for example
+  `"rate": 78000`.
+- 3 of 30 requests failed immediately with 500 and the body
+  `{"error": "An unexpected internal error occurred"}`.
+- 3 of the same 30 requests did not answer within 90 seconds.
+- A bad token returns 401 with `{"error": "Unauthorized"}`. An invalid
+  attribute returns 400 with a message naming the attribute.
+- Responses carry no quota headers.
+- The documentation does not state whether failed requests count toward the
+  1,000 per day limit. After 1,000 requests with a bad token, a valid request
+  returned 200.
 
-Two consequences for this service. A container that is stopped or unreachable
-cannot count my attempts, because they never arrive. A container that answers
-with 500s or hangs does receive attempts, so retries after failures are the normal
-case, not an exceptional one. The cache and the single-flight refresh keep those
-attempts bounded.
+## End-to-end verification
 
-I also ran the whole application against a running container. I put both
-containers on a private network and exposed no ports. With the rate service
-stopped, the first request returned 502 and cached nothing. After I started the
-rate service, the next request made one batched call, cached all 36 rates, and
-returned 200. Later requests read from the cache and never reached the rate
-service. Invalid and missing parameters returned 400. The log line for each
-request showed the cache result and whether the upstream was called. The timeout
-path and the retry-after-500 path are covered by unit tests, because they cannot
-be triggered on demand.
+I ran the application against a running `tripladev/rate-api` container on a
+private Docker network. Neither container exposed a host port.
+
+- With the rate service stopped, the first request returned 502 and cached
+  nothing.
+- After I started the rate service, the next request made one batched upstream
+  call and returned 200.
+- Two later requests for different rooms returned 200 from the cache, with no
+  upstream call.
+- A request with an invalid parameter returned 400. A request with a missing
+  parameter returned 400.
+- The log line for each request recorded the cache result and whether the
+  upstream was called.
+
+The timeout path and the retry-after-500 path are covered by unit tests.
 
 ## Why the design looks like this
 
